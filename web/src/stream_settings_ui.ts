@@ -728,13 +728,25 @@ export function redraw_left_panel(left_panel_params = get_left_panel_params()): 
         return Number.parseInt($(row).attr("data-stream-id")!, 10);
     }
 
+    // Query the scrolling content element once. The previous implementation
+    // re-queried it (a document-wide querySelectorAll) once per channel inside
+    // the re-append loop. Because querySelectorAll forces a synchronous layout
+    // flush of the pending DOM changes, that turned the re-sort into O(n^2)
+    // forced reflows and froze the overlay for tens of seconds with a few
+    // hundred channels (#39755).
+    const $content_element = scroll_util.get_content_element(
+        $("#channels_overlay_container .streams-list"),
+    );
+
     const widgets = new Map<number, JQuery>();
 
     const stream_ids = [];
 
-    for (const row of $("#channels_overlay_container .stream-row")) {
-        const stream_id = stream_id_for_row(row);
-        stream_ids.push(stream_id);
+    // Materialize the rows once instead of scanning ".stream-row" twice (two
+    // full querySelectorAll passes in the original code).
+    const rows = [...$("#channels_overlay_container .stream-row")];
+    for (const row of rows) {
+        stream_ids.push(stream_id_for_row(row));
     }
 
     const buckets = get_stream_id_buckets(stream_ids, left_panel_params);
@@ -743,7 +755,7 @@ export function redraw_left_panel(left_panel_params = get_left_panel_params()): 
     // all this hidden/notdisplayed logic.
     const hidden_ids = new Set(buckets.other);
 
-    for (const row of $("#channels_overlay_container .stream-row")) {
+    for (const row of rows) {
         const stream_id = stream_id_for_row(row);
 
         // Below code goes away if we don't do sort-DOM-in-place.
@@ -760,13 +772,16 @@ export function redraw_left_panel(left_panel_params = get_left_panel_params()): 
 
     const all_stream_ids = [...buckets.name, ...buckets.desc, ...buckets.other];
 
+    // Re-append each row into the cached content element. The key change from the
+    // original is that we no longer re-query the content element inside this loop:
+    // that per-iteration querySelectorAll forced a synchronous layout flush of the
+    // pending append, which is what turned the re-sort into O(n^2) forced reflows.
     for (const stream_id of all_stream_ids) {
         const $widget = widgets.get(stream_id);
         assert($widget !== undefined);
-        scroll_util
-            .get_content_element($("#channels_overlay_container .streams-list"))
-            .append($widget);
+        $content_element.append($widget);
     }
+
     update_empty_left_panel_message();
 
     update_folder_filter_button(left_panel_params);
